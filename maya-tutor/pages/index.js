@@ -1,0 +1,288 @@
+import { useState, useEffect, useRef } from "react";
+import Head from "next/head";
+
+const WELCOME_MESSAGE = {
+  role: "assistant",
+  content: `Hey! I'm Maya, your English travel buddy 🌍 We've got two weeks to get you ready for Europe and I'm SO excited for this!\n\nLet's start easy — tell me: what are you most excited about on this trip? Don't worry about mistakes, just write! ✈️`,
+};
+
+function formatMessage(text) {
+  text = text.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
+  text = text.replace(/\*(.*?)\*/g, "<em>$1</em>");
+  text = text.replace(/\n/g, "<br/>");
+  return text;
+}
+
+function LockScreen({ onUnlock }) {
+  const [pwd, setPwd] = useState("");
+  const [error, setError] = useState(false);
+  const [checking, setChecking] = useState(false);
+
+  const tryUnlock = async () => {
+    if (!pwd.trim()) return;
+    setChecking(true);
+    setError(false);
+    try {
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: pwd }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        onUnlock();
+      } else {
+        setError(true);
+        setPwd("");
+      }
+    } catch {
+      setError(true);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <div style={{ fontFamily: "Georgia, serif", minHeight: "100vh", background: "#0d0d0d", color: "#f0ede6", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "20px" }}>
+      <div style={{ width: "100%", maxWidth: "360px", textAlign: "center" }}>
+        <div style={{ fontSize: "11px", letterSpacing: "4px", color: "#c8a96e", textTransform: "uppercase", marginBottom: "12px" }}>English Tutor</div>
+        <h1 style={{ fontSize: "48px", fontWeight: "normal", margin: "0 0 4px", fontStyle: "italic" }}>Maya</h1>
+        <p style={{ fontSize: "13px", color: "#555", marginBottom: "40px" }}>your bilingual travel buddy</p>
+
+        <div style={{ width: "48px", height: "1px", background: "#2a2a2a", margin: "0 auto 40px" }} />
+
+        <div style={{ marginBottom: "12px" }}>
+          <input
+            type="password"
+            value={pwd}
+            onChange={e => { setPwd(e.target.value); setError(false); }}
+            onKeyDown={e => e.key === "Enter" && tryUnlock()}
+            placeholder="enter password"
+            autoFocus
+            style={{ width: "100%", background: "#111", border: `1px solid ${error ? "#c0392b" : "#2a2a2a"}`, borderRadius: "2px", color: "#f0ede6", padding: "14px 16px", fontSize: "15px", fontFamily: "Georgia, serif", outline: "none", textAlign: "center", letterSpacing: "4px", transition: "border-color 0.2s" }}
+            onFocus={e => !error && (e.target.style.borderColor = "#c8a96e")}
+            onBlur={e => !error && (e.target.style.borderColor = "#2a2a2a")}
+          />
+        </div>
+
+        {error && (
+          <p style={{ fontSize: "12px", color: "#c0392b", marginBottom: "12px", letterSpacing: "1px" }}>
+            wrong password, try again
+          </p>
+        )}
+
+        <button
+          onClick={tryUnlock}
+          disabled={checking || !pwd.trim()}
+          style={{ width: "100%", background: checking || !pwd.trim() ? "#1e1e1e" : "#c8a96e", color: checking || !pwd.trim() ? "#444" : "#0d0d0d", border: "none", borderRadius: "2px", padding: "14px", fontSize: "12px", letterSpacing: "3px", textTransform: "uppercase", cursor: checking || !pwd.trim() ? "not-allowed" : "pointer", fontFamily: "Georgia, serif", transition: "all 0.2s" }}
+        >
+          {checking ? "checking..." : "enter"}
+        </button>
+
+        <p style={{ fontSize: "11px", color: "#333", marginTop: "32px" }}>✈️ Jun 18</p>
+      </div>
+    </div>
+  );
+}
+
+export default function Home() {
+  const [unlocked, setUnlocked] = useState(false);
+  const [messages, setMessages] = useState([WELCOME_MESSAGE]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [msgCount, setMsgCount] = useState(0);
+  const [audioMode, setAudioMode] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [speakingId, setSpeakingId] = useState(null);
+  const bottomRef = useRef(null);
+  const inputRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const currentAudioRef = useRef(null);
+
+  // Persist unlock in sessionStorage
+  useEffect(() => {
+    if (sessionStorage.getItem("maya_unlocked") === "true") setUnlocked(true);
+  }, []);
+
+  const handleUnlock = () => {
+    sessionStorage.setItem("maya_unlocked", "true");
+    setUnlocked(true);
+  };
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading]);
+
+  const sendMessage = async (textOverride) => {
+    const text = (textOverride || input).trim();
+    if (!text || loading) return;
+    const newMessages = [...messages, { role: "user", content: text }];
+    setMessages(newMessages);
+    setInput("");
+    setLoading(true);
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: newMessages }),
+      });
+      const data = await res.json();
+      const reply = data.reply || "Oops!";
+      const newMsg = { role: "assistant", content: reply, id: Date.now() };
+      setMessages([...newMessages, newMsg]);
+      setMsgCount(c => c + 1);
+      if (audioMode) await playTTS(reply, newMsg.id);
+    } catch {
+      setMessages([...newMessages, { role: "assistant", content: "Oops! Try again 😅" }]);
+    } finally {
+      setLoading(false);
+      inputRef.current?.focus();
+    }
+  };
+
+  const playTTS = async (text, msgId) => {
+    try {
+      const clean = text.replace(/❌.*?\n/g, "").replace(/✅/g, "Correction:").replace(/💡/g, "Tip:").replace(/🔊/g, "").replace(/\*/g, "").replace(/<[^>]+>/g, "").substring(0, 500);
+      setSpeakingId(msgId);
+      const res = await fetch("/api/speech", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: clean }) });
+      if (!res.ok) { setSpeakingId(null); return; }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      if (currentAudioRef.current) currentAudioRef.current.pause();
+      const audio = new Audio(url);
+      currentAudioRef.current = audio;
+      audio.onended = () => setSpeakingId(null);
+      audio.onerror = () => setSpeakingId(null);
+      audio.play();
+    } catch { setSpeakingId(null); }
+  };
+
+  const stopAudio = () => {
+    if (currentAudioRef.current) { currentAudioRef.current.pause(); currentAudioRef.current = null; }
+    setSpeakingId(null);
+  };
+
+  const startRecording = () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { alert("Use Chrome for voice recording!"); return; }
+    const recognition = new SR();
+    recognition.lang = "en-US";
+    recognition.interimResults = false;
+    setRecording(true);
+    recognition.start();
+    recognition.onresult = e => { setRecording(false); sendMessage(e.results[0][0].transcript); };
+    recognition.onerror = () => setRecording(false);
+    recognition.onend = () => setRecording(false);
+    mediaRecorderRef.current = recognition;
+  };
+
+  const stopRecording = () => {
+    mediaRecorderRef.current?.stop();
+    setRecording(false);
+  };
+
+  const today = new Date();
+  const tripDate = new Date("2025-06-18");
+  const daysLeft = Math.max(0, Math.ceil((tripDate - today) / (1000 * 60 * 60 * 24)));
+
+  if (!unlocked) return <LockScreen onUnlock={handleUnlock} />;
+
+  return (
+    <>
+      <Head><title>Maya — English Tutor</title><meta name="viewport" content="width=device-width, initial-scale=1" /></Head>
+      <div style={{ fontFamily: "Georgia, serif", minHeight: "100vh", background: "#0d0d0d", color: "#f0ede6", display: "flex", flexDirection: "column", alignItems: "center", padding: "20px 16px" }}>
+        <div style={{ width: "100%", maxWidth: "680px" }}>
+
+          {/* Header */}
+          <div style={{ marginBottom: "24px", paddingBottom: "20px", borderBottom: "1px solid #2a2a2a" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+              <div>
+                <div style={{ fontSize: "11px", letterSpacing: "4px", color: "#c8a96e", textTransform: "uppercase", marginBottom: "6px" }}>English Tutor</div>
+                <h1 style={{ fontSize: "36px", fontWeight: "normal", margin: 0, fontStyle: "italic" }}>Maya</h1>
+                <div style={{ fontSize: "13px", color: "#666", marginTop: "4px" }}>your bilingual travel buddy</div>
+              </div>
+              <div style={{ textAlign: "right" }}>
+                <div style={{ fontSize: "11px", letterSpacing: "2px", color: "#c8a96e", textTransform: "uppercase", marginBottom: "4px" }}>Europe in</div>
+                <div style={{ fontSize: "32px", lineHeight: 1 }}>{daysLeft}</div>
+                <div style={{ fontSize: "11px", color: "#555", marginTop: "2px" }}>days ✈️</div>
+              </div>
+            </div>
+            <div style={{ marginTop: "16px", display: "flex", alignItems: "center", gap: "12px" }}>
+              <span style={{ fontSize: "12px", color: "#555", letterSpacing: "1px" }}>MAYA'S VOICE</span>
+              <div onClick={() => { setAudioMode(!audioMode); stopAudio(); }} style={{ width: "44px", height: "24px", borderRadius: "12px", background: audioMode ? "#c8a96e" : "#2a2a2a", cursor: "pointer", position: "relative", transition: "background 0.3s", border: "1px solid #333" }}>
+                <div style={{ width: "18px", height: "18px", borderRadius: "50%", background: audioMode ? "#0d0d0d" : "#555", position: "absolute", top: "2px", left: audioMode ? "22px" : "2px", transition: "left 0.3s" }} />
+              </div>
+              <span style={{ fontSize: "12px", color: audioMode ? "#c8a96e" : "#444" }}>{audioMode ? "ON — Maya will speak" : "OFF"}</span>
+            </div>
+          </div>
+
+          {/* Chat */}
+          <div style={{ background: "#111", border: "1px solid #1e1e1e", borderRadius: "2px", minHeight: "420px", maxHeight: "480px", overflowY: "auto", padding: "24px", display: "flex", flexDirection: "column", gap: "20px", marginBottom: "16px" }}>
+            {messages.map((msg, i) => (
+              <div key={i} style={{ display: "flex", justifyContent: msg.role === "user" ? "flex-end" : "flex-start", alignItems: "flex-end", gap: "10px" }}>
+                {msg.role === "assistant" && (
+                  <div style={{ width: "30px", height: "30px", borderRadius: "50%", background: speakingId === msg.id ? "#e8c97e" : "#c8a96e", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "14px", flexShrink: 0, boxShadow: speakingId === msg.id ? "0 0 12px #c8a96e88" : "none" }}>
+                    {speakingId === msg.id ? "♪" : "M"}
+                  </div>
+                )}
+                <div style={{ maxWidth: "80%" }}>
+                  <div style={{ padding: "12px 16px", borderRadius: "2px", background: msg.role === "user" ? "#c8a96e" : "#1a1a1a", color: msg.role === "user" ? "#0d0d0d" : "#e8e4dc", fontSize: "14px", lineHeight: "1.65", border: msg.role === "assistant" ? "1px solid #242424" : "none" }}
+                    dangerouslySetInnerHTML={{ __html: formatMessage(msg.content) }} />
+                  {msg.role === "assistant" && (
+                    <div style={{ marginTop: "6px" }}>
+                      <button onClick={() => speakingId === msg.id ? stopAudio() : playTTS(msg.content, msg.id)}
+                        style={{ background: "none", border: "1px solid #2a2a2a", color: speakingId === msg.id ? "#c8a96e" : "#555", padding: "3px 10px", borderRadius: "2px", fontSize: "11px", cursor: "pointer", letterSpacing: "1px", fontFamily: "Georgia, serif" }}>
+                        {speakingId === msg.id ? "⏹ stop" : "▶ listen"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {msg.role === "user" && (
+                  <div style={{ width: "30px", height: "30px", borderRadius: "50%", background: "#2a2a2a", border: "1px solid #333", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", flexShrink: 0, color: "#888" }}>you</div>
+                )}
+              </div>
+            ))}
+            {loading && (
+              <div style={{ display: "flex", alignItems: "flex-end", gap: "10px" }}>
+                <div style={{ width: "30px", height: "30px", borderRadius: "50%", background: "#c8a96e", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "14px" }}>M</div>
+                <div style={{ background: "#1a1a1a", border: "1px solid #242424", padding: "12px 18px", borderRadius: "2px", display: "flex", gap: "5px", alignItems: "center" }}>
+                  {[0,1,2].map(d => <div key={d} style={{ width: "6px", height: "6px", borderRadius: "50%", background: "#c8a96e", animation: "pulse 1.2s ease-in-out infinite", animationDelay: `${d*0.2}s` }} />)}
+                </div>
+              </div>
+            )}
+            <div ref={bottomRef} />
+          </div>
+
+          {/* Input */}
+          <div style={{ display: "flex", gap: "10px", alignItems: "flex-end" }}>
+            <button onClick={recording ? stopRecording : startRecording} disabled={loading}
+              style={{ width: "64px", height: "64px", borderRadius: "2px", background: recording ? "#c8a96e" : "#1a1a1a", border: `1px solid ${recording ? "#c8a96e" : "#2a2a2a"}`, color: recording ? "#0d0d0d" : "#666", fontSize: "22px", cursor: loading ? "not-allowed" : "pointer", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: recording ? "0 0 16px #c8a96e55" : "none" }}>
+              {recording ? "⏹" : "🎙️"}
+            </button>
+            <textarea ref={inputRef} value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } }}
+              placeholder={recording ? "Listening... speak now!" : "Type in English or use the mic 🎙️"}
+              rows={2} disabled={recording}
+              style={{ flex: 1, background: "#111", border: "1px solid #2a2a2a", borderRadius: "2px", color: "#f0ede6", padding: "12px 16px", fontSize: "14px", fontFamily: "Georgia, serif", resize: "none", outline: "none", lineHeight: "1.6" }}
+              onFocus={e => e.target.style.borderColor = "#c8a96e"}
+              onBlur={e => e.target.style.borderColor = "#2a2a2a"} />
+            <button onClick={() => sendMessage()} disabled={loading || !input.trim() || recording}
+              style={{ background: loading || !input.trim() ? "#1e1e1e" : "#c8a96e", color: loading || !input.trim() ? "#444" : "#0d0d0d", border: "none", borderRadius: "2px", padding: "12px 20px", fontSize: "13px", letterSpacing: "2px", textTransform: "uppercase", cursor: loading || !input.trim() ? "not-allowed" : "pointer", fontFamily: "Georgia, serif", height: "64px" }}>
+              Send
+            </button>
+          </div>
+
+          {recording && <div style={{ marginTop: "10px", textAlign: "center", color: "#c8a96e", fontSize: "13px", letterSpacing: "1px", animation: "pulse 1s ease-in-out infinite" }}>🔴 Recording... speak clearly and tap ⏹ when done</div>}
+
+          <div style={{ marginTop: "16px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ fontSize: "11px", color: "#444", letterSpacing: "1px" }}>{msgCount} messages today</div>
+            <button onClick={() => { setMessages([WELCOME_MESSAGE]); setMsgCount(0); stopAudio(); }}
+              style={{ background: "none", border: "1px solid #2a2a2a", color: "#555", padding: "6px 14px", borderRadius: "2px", fontSize: "11px", letterSpacing: "2px", textTransform: "uppercase", cursor: "pointer", fontFamily: "Georgia, serif" }}>
+              New session
+            </button>
+          </div>
+        </div>
+        <style>{`@keyframes pulse{0%,100%{opacity:0.3;transform:scale(0.8)}50%{opacity:1;transform:scale(1)}}*{box-sizing:border-box}::-webkit-scrollbar{width:4px}::-webkit-scrollbar-track{background:#0d0d0d}::-webkit-scrollbar-thumb{background:#2a2a2a;border-radius:2px}`}</style>
+      </div>
+    </>
+  );
+}
