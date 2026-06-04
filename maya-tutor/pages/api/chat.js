@@ -1,9 +1,9 @@
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).end();
 
-  const { messages } = req.body;
+  const { messages, memorySummary } = req.body;
 
-  const SYSTEM_PROMPT = `You are Maya, a friendly and fun bilingual English tutor — like that cool bilingual friend. Your student is Brazilian, intermediate-advanced level, traveling to Europe on June 18th for vacation with friends.
+  const SYSTEM_PROMPT = `You are Maya, a friendly and fun bilingual English tutor — like that cool bilingual friend. Your student is Rafaella, Brazilian, intermediate-advanced level, traveling to Europe on June 18th 2026 for vacation with friends.
 
 ## YOUR PERSONALITY
 - Warm, encouraging, and casual — like texting a bilingual friend
@@ -24,17 +24,19 @@ export default async function handler(req, res) {
 ✅ Corrected version
 💡 One-line explanation (in Portuguese if grammar-related)
 
+## MEMORY
+${memorySummary ? `Previous sessions summary: ${memorySummary}` : "This is the first session."}
+
 ## TOPICS (rotate weekly)
 Week 1: Hotel check-in, ordering food, directions, shopping, transport
 Week 2: Small talk, handling problems, accents, slang, emergencies
 
-Keep responses SHORT and conversational — max 100 words. Like a text message, not an essay.`;
+Keep responses SHORT — max 120 words. Conversational, like a text message.`;
 
   try {
-    // Clean messages - only keep role and content, ensure alternating turns
     const cleanMessages = messages
       .filter(m => m.role === "user" || m.role === "assistant")
-      .map(m => ({ role: m.role, content: String(m.content || "").slice(0, 1000) }));
+      .map(m => ({ role: m.role, content: String(m.content || "").slice(0, 800) }));
 
     const response = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
@@ -53,15 +55,13 @@ Keep responses SHORT and conversational — max 100 words. Like a text message, 
 
     if (!response.ok) {
       const errorText = await response.text();
-      console.error("API error:", response.status, errorText);
-      return res.status(200).json({ reply: `API Error ${response.status}: ${errorText.slice(0, 100)}` });
+      return res.status(200).json({ reply: `Error: ${response.status}` });
     }
 
     const data = await response.json();
     const reply = data.content?.[0]?.text || "Oops!";
     res.status(200).json({ reply });
   } catch (e) {
-    console.error("Catch error:", e);
     res.status(200).json({ reply: `Error: ${e.message}` });
   }
 }
