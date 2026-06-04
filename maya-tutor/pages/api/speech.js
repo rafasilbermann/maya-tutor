@@ -11,8 +11,8 @@ export default async function handler(req, res) {
       },
       body: JSON.stringify({
         model: "tts-1",
-        input: text,
-        voice: "nova", // American female voice
+        input: text.slice(0, 500),
+        voice: "nova",
         speed: 0.95,
       }),
     });
