@@ -31,7 +31,7 @@ function LockScreen({ onUnlock }) {
         body: JSON.stringify({ password: pwd }),
       });
       const data = await res.json();
-      if (data.ok) { onUnlock(); } 
+      if (data.ok) { onUnlock(); }
       else { setError(true); setPwd(""); }
     } catch { setError(true); }
     finally { setChecking(false); }
@@ -75,7 +75,6 @@ export default function Home() {
   const bottomRef = useRef(null);
   const inputRef = useRef(null);
   const mediaRecorderRef = useRef(null);
-  const currentAudioRef = useRef(null);
 
   useEffect(() => {
     if (sessionStorage.getItem("maya_unlocked") === "true") {
@@ -101,16 +100,10 @@ export default function Home() {
 
   const saveMemory = async (msgs) => {
     try {
-      // Create a summary of this session
       const userMessages = msgs.filter(m => m.role === "user").map(m => m.content).join(" | ");
-      const newSession = {
-        date: new Date().toLocaleDateString("pt-BR"),
-        messages: msgs.length,
-        topics: userMessages.slice(0, 200)
-      };
-      const updatedHistory = [...memoryHistory, newSession].slice(-20); // keep last 20 sessions
+      const newSession = { date: new Date().toLocaleDateString("pt-BR"), messages: msgs.length, topics: userMessages.slice(0, 200) };
+      const updatedHistory = [...memoryHistory, newSession].slice(-20);
       const summary = `Last ${updatedHistory.length} sessions: ${updatedHistory.map(s => `[${s.date}: ${s.topics}]`).join(" ")}`.slice(0, 1000);
-      
       await fetch("/api/memory", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -125,30 +118,35 @@ export default function Home() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
-  const playTTS = async (text) => {
-    try {
-      const clean = text.replace(/[❌✅💡🔊🌍✈️]/g, "").replace(/<[^>]+>/g, "").replace(/\*/g, "").slice(0, 400);
-      setSpeaking(true);
-      const res = await fetch("/api/speech", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: clean }),
-      });
-      if (!res.ok) { setSpeaking(false); return; }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      if (currentAudioRef.current) currentAudioRef.current.pause();
-      const audio = new Audio(url);
-      currentAudioRef.current = audio;
-      audio.onended = () => setSpeaking(false);
-      audio.onerror = () => setSpeaking(false);
-      audio.play();
-    } catch { setSpeaking(false); }
+  // Free browser TTS
+  const speak = (text) => {
+    if (!window.speechSynthesis) return;
+    window.speechSynthesis.cancel();
+    const clean = text.replace(/[❌✅💡🔊🌍✈️]/g, "").replace(/<[^>]+>/g, "").replace(/\*/g, "").replace(/&[a-z]+;/g, "").slice(0, 400);
+    const utterance = new SpeechSynthesisUtterance(clean);
+    utterance.lang = "en-US";
+    utterance.rate = 0.9;
+    utterance.pitch = 1.1;
+    const loadVoices = () => {
+      const voices = window.speechSynthesis.getVoices();
+      const voice = voices.find(v => v.lang === "en-US" && v.name.toLowerCase().includes("female")) ||
+                    voices.find(v => v.lang === "en-US" && v.name.toLowerCase().includes("samantha")) ||
+                    voices.find(v => v.lang === "en-US") ||
+                    voices.find(v => v.lang.startsWith("en"));
+      if (voice) utterance.voice = voice;
+    };
+    loadVoices();
+    if (window.speechSynthesis.getVoices().length === 0) {
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
+    utterance.onstart = () => setSpeaking(true);
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    window.speechSynthesis.speak(utterance);
   };
 
-  const stopAudio = () => {
-    currentAudioRef.current?.pause();
-    currentAudioRef.current = null;
+  const stopSpeaking = () => {
+    window.speechSynthesis?.cancel();
     setSpeaking(false);
   };
 
@@ -170,11 +168,8 @@ export default function Home() {
       const finalMessages = [...newMessages, { role: "assistant", content: reply }];
       setMessages(finalMessages);
       setMsgCount(c => c + 1);
-      if (audioMode) playTTS(reply);
-      // Auto-save memory every 5 messages
-      if (finalMessages.filter(m => m.role === "user").length % 5 === 0) {
-        saveMemory(finalMessages);
-      }
+      if (audioMode) speak(reply);
+      if (finalMessages.filter(m => m.role === "user").length % 5 === 0) saveMemory(finalMessages);
     } catch {
       setMessages([...newMessages, { role: "assistant", content: "Oops! Try again 😅" }]);
     } finally {
@@ -201,7 +196,7 @@ export default function Home() {
     saveMemory(messages);
     setMessages([WELCOME_MESSAGE]);
     setMsgCount(0);
-    stopAudio();
+    stopSpeaking();
   };
 
   const today = new Date();
@@ -215,8 +210,6 @@ export default function Home() {
       <Head><title>Maya — English Tutor</title><meta name="viewport" content="width=device-width, initial-scale=1" /></Head>
       <div style={{ fontFamily: "Georgia, serif", minHeight: "100vh", background: "#0d0d0d", color: "#f0ede6", display: "flex", flexDirection: "column", alignItems: "center", padding: "20px 16px" }}>
         <div style={{ width: "100%", maxWidth: "680px" }}>
-
-          {/* Header */}
           <div style={{ marginBottom: "24px", paddingBottom: "20px", borderBottom: "1px solid #2a2a2a" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
               <div>
@@ -230,12 +223,10 @@ export default function Home() {
                 <div style={{ fontSize: "11px", color: "#555", marginTop: "2px" }}>days ✈️</div>
               </div>
             </div>
-
-            {/* Controls */}
             <div style={{ marginTop: "16px", display: "flex", alignItems: "center", gap: "16px", flexWrap: "wrap" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                 <span style={{ fontSize: "12px", color: "#555", letterSpacing: "1px" }}>MAYA'S VOICE</span>
-                <div onClick={() => { setAudioMode(!audioMode); stopAudio(); }} style={{ width: "44px", height: "24px", borderRadius: "12px", background: audioMode ? "#c8a96e" : "#2a2a2a", cursor: "pointer", position: "relative", transition: "background 0.3s", border: "1px solid #333" }}>
+                <div onClick={() => { setAudioMode(!audioMode); stopSpeaking(); }} style={{ width: "44px", height: "24px", borderRadius: "12px", background: audioMode ? "#c8a96e" : "#2a2a2a", cursor: "pointer", position: "relative", transition: "background 0.3s", border: "1px solid #333" }}>
                   <div style={{ width: "18px", height: "18px", borderRadius: "50%", background: audioMode ? "#0d0d0d" : "#555", position: "absolute", top: "2px", left: audioMode ? "22px" : "2px", transition: "left 0.3s" }} />
                 </div>
                 <span style={{ fontSize: "12px", color: audioMode ? "#c8a96e" : "#444" }}>{audioMode ? "ON" : "OFF"}</span>
@@ -247,17 +238,13 @@ export default function Home() {
                 </button>
               )}
             </div>
-
-            {/* Memory summary */}
             {memorySummary && !showHistory && (
               <div style={{ marginTop: "12px", padding: "10px 14px", background: "#141414", border: "1px solid #1e1e1e", borderRadius: "2px", fontSize: "12px", color: "#555" }}>
                 💾 Maya remembers your previous sessions
               </div>
             )}
-
-            {/* History panel */}
             {showHistory && memoryHistory.length > 0 && (
-              <div style={{ marginTop: "12px", padding: "14px", background: "#111", border: "1px solid #1e1e1e", borderRadius: "2px", maxHeight: "200px", overflowY: "auto" }}>
+              <div style={{ marginTop: "12px", padding: "14px", background: "#111", border: "1px solid #1e1e1e", borderRadius: "2px", maxHeight: "180px", overflowY: "auto" }}>
                 <div style={{ fontSize: "11px", letterSpacing: "2px", color: "#c8a96e", marginBottom: "10px" }}>PAST SESSIONS</div>
                 {memoryHistory.slice().reverse().map((s, i) => (
                   <div key={i} style={{ marginBottom: "8px", paddingBottom: "8px", borderBottom: "1px solid #1a1a1a" }}>
@@ -269,7 +256,6 @@ export default function Home() {
             )}
           </div>
 
-          {/* Chat */}
           <div style={{ background: "#111", border: "1px solid #1e1e1e", borderRadius: "2px", minHeight: "380px", maxHeight: "440px", overflowY: "auto", padding: "24px", display: "flex", flexDirection: "column", gap: "20px", marginBottom: "16px" }}>
             {messages.map((msg, i) => (
               <div key={i} style={{ display: "flex", justifyContent: msg.role === "user" ? "flex-end" : "flex-start", alignItems: "flex-end", gap: "10px" }}>
@@ -283,7 +269,7 @@ export default function Home() {
                     dangerouslySetInnerHTML={{ __html: formatMessage(msg.content) }} />
                   {msg.role === "assistant" && (
                     <div style={{ marginTop: "6px" }}>
-                      <button onClick={() => speaking ? stopAudio() : playTTS(msg.content)}
+                      <button onClick={() => speaking ? stopSpeaking() : speak(msg.content)}
                         style={{ background: "none", border: "1px solid #2a2a2a", color: speaking ? "#c8a96e" : "#555", padding: "3px 10px", borderRadius: "2px", fontSize: "11px", cursor: "pointer", letterSpacing: "1px", fontFamily: "Georgia, serif" }}>
                         {speaking ? "⏹ stop" : "▶ listen"}
                       </button>
@@ -306,7 +292,6 @@ export default function Home() {
             <div ref={bottomRef} />
           </div>
 
-          {/* Input */}
           <div style={{ display: "flex", gap: "10px", alignItems: "flex-end" }}>
             <button onClick={recording ? () => { mediaRecorderRef.current?.stop(); setRecording(false); } : startRecording} disabled={loading}
               style={{ width: "64px", height: "64px", borderRadius: "2px", background: recording ? "#c8a96e" : "#1a1a1a", border: `1px solid ${recording ? "#c8a96e" : "#2a2a2a"}`, color: recording ? "#0d0d0d" : "#666", fontSize: "22px", cursor: loading ? "not-allowed" : "pointer", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: recording ? "0 0 16px #c8a96e55" : "none" }}>
