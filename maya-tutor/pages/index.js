@@ -168,7 +168,7 @@ export default function Home() {
       const finalMessages = [...newMessages, { role: "assistant", content: reply }];
       setMessages(finalMessages);
       setMsgCount(c => c + 1);
-      if (audioMode) speak(reply);
+      // Audio plays only when user clicks ▶ listen
       if (finalMessages.filter(m => m.role === "user").length % 5 === 0) saveMemory(finalMessages);
     } catch {
       setMessages([...newMessages, { role: "assistant", content: "Oops! Try again 😅" }]);
